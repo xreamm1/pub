@@ -20,7 +20,10 @@ async function load(r,remote,id,file){
   if(staticFile)response=await cache.match(r)
   if(!response){
    try{
-    response=await fetch(u,{credentials:'omit'})
+    for(let attempt=0;attempt<3;attempt++){
+     try{response=await fetch(u,{credentials:'omit'});if(response.ok||response.status<500)break}
+     catch(err){if(attempt===2)throw err}
+    }
     if(response.ok&&(staticFile||id.endsWith('-web')))cache.put(r,response.clone()).catch(()=>{})
    }catch(error){response=await cache.match(r);if(!response)throw error}
   }

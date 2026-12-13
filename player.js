@@ -16,9 +16,12 @@ async function mount(id){
  await import(path+tools[id])
  return host
 }
+function freeze(target,value){
+ try{target?.contentWindow?.pubPause?.(value)}catch{}
+}
 function pause(){
  const asleep=!active||document.hidden
- if(current===frame)frame?.contentWindow?.pubPause?.(asleep)
+ if(current===frame)freeze(frame,asleep)
  else current?.shadowRoot?.dispatchEvent(new CustomEvent('pubvisibility',{detail:asleep}))
 }
 function home(){
@@ -49,7 +52,8 @@ export async function openProject(id,name){
     frame.id=id+'-session';frame.title=name
     frame.allow='autoplay; fullscreen; clipboard-read; clipboard-write; gamepad; cross-origin-isolated; camera'
     frame.src=(['ascii','chess','draw'].includes(id)?'apps/':'runtime/')+id+'/'
-    frame.onload=()=>frame.contentWindow.pubPause?.(!active||document.hidden||current!==frame)
+    const target=frame
+    frame.onload=()=>freeze(target,!active||document.hidden||current!==target)
     stage.append(frame)
    }
    current=frame

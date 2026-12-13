@@ -33,8 +33,8 @@ function render(){
   const [id,name,desc,game]=p,liked=fav.includes(id)
   if(page===1&&!liked||filter&&filter!==(game?1:2)||!p.join(' ').toLowerCase().includes(input.value.toLowerCase().trim()))continue
   const a=document.createElement('article')
-  a.innerHTML='<button class="launch" id="'+id+'"><canvas></canvas><span class="tag">'+(game?'ИГРА':'ИНСТРУМЕНТ')+'</span><strong>'+name+'</strong><small>'+desc+'</small></button><button aria-label="Избранное · '+name+'" aria-pressed="'+liked+'" class="fav '+(liked?'on':'')+'">'+star+'</button>'
-  grid.append(a);paint(a.querySelector('canvas'),projects.indexOf(p))
+  a.innerHTML='<button class="launch" id="'+id+'"><img><span class="tag">'+(game?'ИГРА':'ИНСТРУМЕНТ')+'</span><strong>'+name+'</strong><small>'+desc+'</small></button><button aria-label="Избранное · '+name+'" aria-pressed="'+liked+'" class="fav '+(liked?'on':'')+'">'+star+'</button>'
+  grid.append(a);paint(a.querySelector('img'),id)
   a.lastChild.onclick=()=>{fav=liked?fav.filter(x=>x!==id):[id,...fav];save('fav',fav);render()}
   a.firstChild.onclick=async()=>{recent=[id,...recent.filter(x=>x!==id)];save('recent',recent);(await import('./player.js')).openProject(id,name)}
  }
