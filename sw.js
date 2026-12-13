@@ -7,14 +7,15 @@ self.onfetch=e=>{
  if(!r.url.startsWith(root)||r.method!=='GET')return
  const [folder,id,...parts]=r.url.slice(root.length).split('/')
  const remote=folder==='runtime'&&cdn.has(id)
- if(!remote&&r.mode!=='navigate')return
+ if(!remote&&r.mode!=='navigate'&&!['worker','sharedworker'].includes(r.destination))return
  e.respondWith(load(r,remote,id,parts.join('/')))
 }
 async function load(r,remote,id,file){
  let response
  if(remote){
-  const u=new URL(file||'index.html','https://xreamm1.github.io/'+id+'/')
-  if(u.origin!=='https://xreamm1.github.io'||!u.pathname.startsWith('/'+id+'/'))return Response.error()
+  const base=id==='the-browsing-of-isaac'?'https://tboi.site/':'https://xreamm1.github.io/'+id+'/'
+  const u=new URL(file||'index.html',base)
+  if(!u.href.startsWith(base))return Response.error()
   const cache=await caches.open('pub-runtime-1')
   const staticFile=/\.(wasm|data|ogg|zip|ttf|woff|gz|bin|pak|png|jpg)(\?|$)/i.test(file)
   if(staticFile)response=await cache.match(r)
@@ -30,7 +31,7 @@ async function load(r,remote,id,file){
  }else response=await fetch(r)
  const headers=new Headers(response.headers)
  headers.set('Cross-Origin-Opener-Policy','same-origin')
- headers.set('Cross-Origin-Embedder-Policy','credentialless')
+ headers.set('Cross-Origin-Embedder-Policy','require-corp')
  headers.delete('content-encoding');headers.delete('content-length')
  let body=response.body
  if(r.mode==='navigate'&&headers.get('content-type')?.includes('text/html')&&r.url.match(/\/(apps|runtime)\//)){
@@ -39,3 +40,5 @@ async function load(r,remote,id,file){
  }
  return new Response(body,{status:response.status,headers})
 }
+
+
