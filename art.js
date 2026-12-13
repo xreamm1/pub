@@ -3,11 +3,11 @@ const threshold=(x,y)=>bayer[(y%4)*4+x%4]/16
 const tile=document.createElement('canvas')
 tile.width=tile.height=4
 const t=tile.getContext('2d')
-for(let i=0;i<16;i++)if(bayer[i]<4){t.fillStyle='#484848';t.fillRect(i%4,i>>2,1,1)}
+for(let i=0;i<16;i++)if(threshold(i%4,i>>2)<.25){t.fillStyle='#484848';t.fillRect(i%4,i>>2,1,1)}
 document.body.style.setProperty('--dots','url('+tile.toDataURL()+')')
 
 export function paint(element,id){
- element.src='./covers/'+id+'.jpg'
+ element.src='./covers/'+id+'.jpg?v=4'
  element.alt=''
  element.loading='lazy'
 }

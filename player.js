@@ -1,5 +1,5 @@
 const $=q=>document.querySelector(q),stage=$('#stage'),player=$('#player')
-let current,frame,active=false
+let current,frame,active=false,serial=0
 const tools={chameleon:'script.js',cipherlab:'app.js',speedpaint:'app.mjs'}
 const sessions=new Map()
 async function mount(id){
@@ -10,10 +10,10 @@ async function mount(id){
  doc.querySelectorAll('script').forEach(s=>s.remove())
  for(const attr of ['src','poster','href'])for(const el of doc.body.querySelectorAll('['+attr+']'))el.setAttribute(attr,new URL(el.getAttribute(attr),new URL(path,location.href)))
  root.innerHTML='<link rel="stylesheet" href="'+path+'style.css"><style>:host{overflow:auto;contain:paint;background:var(--bg,#191919)}.pub-body{min-height:100%}</style><div class="pub-body">'+doc.body.innerHTML+'</div>'
- stage.append(host)
+ host.hidden=true;stage.append(host)
  window.pubRoots??={}
  window.pubRoots[id]=root
- await import(path+tools[id])
+ try{await import(path+tools[id])}catch(error){host.remove();throw error}
  return host
 }
 function freeze(target,value){
@@ -26,12 +26,12 @@ function pause(){
 }
 function home(){
  if(!active)return
- active=false;pause()
+ serial++;active=false;pause()
  if(current)current.hidden=true
  player.hidden=true
  window.dispatchEvent(new Event('library'))
 }
-$('#back').onclick=()=>history.back()
+$('#back').onclick=()=>{home();history.back()}
 window.addEventListener('popstate',home)
 document.addEventListener('visibilitychange',pause)
 export async function openProject(id,name){
@@ -40,12 +40,15 @@ export async function openProject(id,name){
   if(!confirm('Закрыть «'+frame.title+'»? Сохрани прогресс в самом проекте перед переключением.'))return
   frame.remove();frame=null
  }
+ const ticket=++serial
  history.pushState({id},'')
  active=true;player.hidden=false;$('#bar b').textContent=name
  try{
   if(tools[id]){
    if(!sessions.has(id))sessions.set(id,mount(id))
-   current=await sessions.get(id)
+   const ready=await sessions.get(id)
+   if(ticket!==serial)return false
+   current=ready
   }else{
    if(!frame){
     frame=document.createElement('iframe')
@@ -60,5 +63,6 @@ export async function openProject(id,name){
   }
   current.hidden=!active;pause()
   if(active)current.focus()
- }catch(e){console.error(e);sessions.delete(id);alert('Ошибка запуска: '+e.message);history.back()}
+  return true
+ }catch(e){console.error(e);sessions.delete(id);if(ticket!==serial)return false;alert('Ошибка запуска: '+e.message);history.back()}
 }

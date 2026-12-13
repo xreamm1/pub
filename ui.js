@@ -5,9 +5,9 @@ const projects=[
  ['blender-real','Blender Real','3D-моделирование'],
  ['undertale-web','Undertale','Приключение в подземелье','игра'],
  ['cipherlab','CipherLab','Кодирование и хеширование'],
- ['the-browsing-of-isaac','The Browsing of Isaac','Исследование подземелий','игра'],
+ ['the-browsing-of-isaac','The Browsing of Isaac','Порт TBOI в браузер','игра'],
  ['speedpaint','Speedpaint','Анимация рисунка по фото'],
- ['browsing-of-isaac-alt-site','Isaac · Alt','Альтернативная версия сайта','игра'],
+ ['browsing-of-isaac-alt-site','Isaac · Alt','Альтернативный адрес TBOI','игра'],
  ['chameleon','Chameleon','Стикеры для двух тем'],
  ['super-meat-boy-web','Super Meat Boy','Скоростной платформер','игра'],
  ['draw','Draw','Общая доска для рисования']
@@ -33,10 +33,10 @@ function render(){
   const [id,name,desc,game]=p,liked=fav.includes(id)
   if(page===1&&!liked||filter&&filter!==(game?1:2)||!p.join(' ').toLowerCase().includes(input.value.toLowerCase().trim()))continue
   const a=document.createElement('article')
-  a.innerHTML='<button class="launch" id="'+id+'"><img><span class="tag">'+(game?'ИГРА':'ИНСТРУМЕНТ')+'</span><strong>'+name+'</strong><small>'+desc+'</small></button><button aria-label="Избранное · '+name+'" aria-pressed="'+liked+'" class="fav '+(liked?'on':'')+'">'+star+'</button>'
+  a.innerHTML='<button class="launch" id="'+id+'"><span class="shot"><img></span><span class="tag">'+(game?'ИГРА':'ИНСТРУМЕНТ')+'</span><strong>'+name+'</strong><small>'+desc+'</small></button><button aria-label="Избранное · '+name+'" aria-pressed="'+liked+'" class="fav '+(liked?'on':'')+'">'+star+'</button>'
   grid.append(a);paint(a.querySelector('img'),id)
   a.lastChild.onclick=()=>{fav=liked?fav.filter(x=>x!==id):[id,...fav];save('fav',fav);render()}
-  a.firstChild.onclick=async()=>{recent=[id,...recent.filter(x=>x!==id)];save('recent',recent);(await import('./player.js')).openProject(id,name)}
+  a.firstChild.onclick=async()=>{if(await (await import('./player.js')).openProject(id,name)){recent=[id,...recent.filter(x=>x!==id)];save('recent',recent)}}
  }
  $('sup').textContent=String(grid.children.length).padStart(2,'0')
  if(!grid.children.length)grid.innerHTML='<p>'+(input.value||filter?'Ничего не найдено':page===1?'Нажми на звезду на обложке, чтобы добавить проект.':'Здесь появятся запущенные проекты.')+'</p>'
@@ -50,10 +50,11 @@ for(const b of [$('#full'),$('#expand')]){
  b.onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()
 }
 window.addEventListener('library',render)
-render()
+if(!('serviceWorker' in navigator)||crossOriginIsolated||sessionStorage.pubBoot)render()
 if('serviceWorker' in navigator){
  navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{
   if(!crossOriginIsolated&&!sessionStorage.pubBoot){sessionStorage.pubBoot=1;location.reload()}
   if(crossOriginIsolated)sessionStorage.removeItem('pubBoot')
- }).catch(console.error)
+  }).catch(error=>{console.error(error);render()})
 }
+
