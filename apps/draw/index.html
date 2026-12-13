@@ -1,0 +1,1848 @@
+<!doctype html>
+<!-- Для общей доски включите анонимный вход в Firebase Authentication и разрешите чтение /whiteboard/actions. Запись ограничивается владельцем действия через правила Realtime Database. -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Общая доска</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: white; color: #182230; font: 14px system-ui, sans-serif }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-touch-callout: none; cursor: crosshair }
+  #timeline:not([hidden]) { display: grid; gap: 6px; position: fixed; bottom: 0; left: 0; right: 0;
+    padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    background: #20232b; color: #f5f6f8; z-index: 2 }
+  .timeline-controls { display: flex; align-items: center; gap: 5px; overflow-x: auto; white-space: nowrap }
+  .timeline-controls button, #frame-track button { color: inherit; background: #353944; min-height: 34px }
+  #frame-track { display: flex; overflow-x: auto; gap: 3px }
+  #frame-track button { flex: 0 0 50px; border-radius: 3px }
+  #frame-track button[aria-current="step"] { background: #176bbb; border-color: #8ec7ff }
+  #frame-track button[data-drawn]::before { content: "◆ "; font-size: 9px }
+  #animation-fps { width: 45px; font: inherit }
+  #animation-toggle, #layers-button { pointer-events: auto }
+  #layer-list { display: grid; gap: 5px; margin-block: 8px }
+  .layer-row { display: flex; gap: 6px }
+  .layer-row button:first-child { flex: 1; text-align: left }
+  #layers-button { white-space: nowrap }
+  body.animation-mode footer { bottom: calc(104px + env(safe-area-inset-bottom)) }
+  body.animation-mode #scheme-playback { bottom: calc(152px + env(safe-area-inset-bottom)) }
+  body.focus-mode #timeline { display: none }
+  @media (pointer: coarse), (max-width: 540px) {
+    body.animation-mode footer { bottom: auto }
+    body.animation-mode header { bottom: calc(104px + env(safe-area-inset-bottom)) }
+    body.animation-mode #scheme-playback { bottom: auto }
+  }
+  #brush-preview { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    border: 1px solid #243146; box-shadow: 0 0 0 1px #fff; border-radius: 50%; pointer-events: none; z-index: 1 }
+  #brush-preview span { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    background: #243146; color: white; padding: 2px 6px; border-radius: 4px; white-space: nowrap; font-size: 12px }
+  #camera-preview { pointer-events: none; transform-origin: 0 0; will-change: transform }
+  #reference { position: fixed; top: 0; left: 0; max-width: none; transform-origin: 0 0;
+    opacity: .32; pointer-events: none; user-select: none }
+  #scheme-playback:not([hidden]) { position: fixed; right: max(12px, env(safe-area-inset-right));
+    bottom: 65px; display: flex; align-items: center; gap: 5px; padding: 5px;
+    background: white; border: 1px solid #d9e0e8; border-radius: 10px }
+  #scheme-time { width: clamp(80px, 30vw, 220px) }
+  @media (pointer: coarse), (max-width: 540px) {
+    #scheme-playback:not([hidden]) { top: calc(58px + env(safe-area-inset-top)); bottom: auto }
+  }
+  dialog { max-width: min(420px, calc(100% - 24px)); border: 1px solid #d9e0e8;
+    border-radius: 12px; color: inherit; padding: 16px }
+  dialog::backdrop { background: #18223055 }
+  dialog h2 { margin: 0 0 12px; font-size: 18px }
+  dialog form, #admin-tools { display: grid; gap: 10px }
+  dialog [hidden] { display: none !important }
+  dialog label { display: grid; padding: 0 }
+  dialog input { width: 100%; font: inherit; min-height: 36px; padding-inline: 8px }
+  #admin-message { min-height: 1.4em; margin: 8px 0 }
+  #status { pointer-events: auto; touch-action: manipulation; min-height: 32px; background: #fff; border: 1px solid #d9e0e8 }
+  canvas.pan { cursor: grab }
+  canvas.drag { cursor: grabbing }
+  header { position: fixed; top: 12px; left: 12px; right: 12px; pointer-events: none }
+  nav { width: fit-content; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center;
+    gap: 6px; padding: 8px; background: #fff; border: 1px solid #d9e0e8;
+    border-radius: 12px; box-shadow: 0 4px 18px #18223018; pointer-events: auto }
+  button { font: inherit; color: inherit; background: #f3f5f8; border: 1px solid transparent;
+    border-radius: 7px; min-height: 36px; padding: 4px 9px; cursor: pointer }
+  button[aria-pressed="true"] { color: #fff; background: #194c9e }
+  label { display: flex; align-items: center; gap: 5px; padding: 0 4px }
+  input[type="range"] { width: 75px }
+  input[type="color"] { width: 35px; height: 34px }
+  footer { position: fixed; bottom: 12px; left: 12px; right: 12px; pointer-events: none;
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px }
+  footer > span { background: #fff; border: 1px solid #d9e0e8; border-radius: 8px; padding: 6px 9px }
+  header, footer { left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)) }
+  header { top: max(12px, env(safe-area-inset-top)) }
+  footer { bottom: max(12px, env(safe-area-inset-bottom)) }
+  button:disabled { opacity: .5; cursor: default }
+  .tool-icon, #fullscreen { display: none }
+  body.focus-mode header, body.focus-mode footer > span, body.focus-mode #status { display: none }
+  body.focus-mode footer { justify-content: flex-end }
+  #name-button { pointer-events: auto; background: white; border-color: #d9e0e8; min-height: 44px }
+  #author-tip { position: fixed; z-index: 1; pointer-events: none; background: #182230; color: white;
+    padding: 5px 8px; border-radius: 6px; max-width: min(220px, calc(100vw - 16px)); overflow-wrap: anywhere }
+  #remote-cursors { position: fixed; inset: 0; overflow: hidden; pointer-events: none }
+  .remote-cursor { position: absolute; top: 0; left: 0; white-space: nowrap; font-size: 12px;
+    color: white; background: #194c9e; padding: 3px 6px; border-radius: 6px; margin: 5px }
+  .remote-cursor::before { content: "↖ "; }
+  .remote-cursor.touch::before { content: "● "; }
+  .view-buttons { display: flex; align-items: center; gap: 5px }
+  body.focus-mode #name-button { display: none }
+  #fullscreen { pointer-events: auto; touch-action: manipulation; background: white;
+    border-color: #d9e0e8; min-width: 44px; font-size: 20px }
+  @media (pointer: coarse), (max-width: 540px) {
+    header { top: auto; bottom: max(8px, env(safe-area-inset-bottom)); left: 0; right: 0;
+      padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right)) }
+    nav { width: fit-content; margin-inline: auto; gap: 3px; padding: 4px; justify-content: center }
+    nav button { flex: 0 0 44px; width: 44px; min-height: 44px; padding: 0 }
+    nav label { min-height: 44px }
+    .tool-icon { display: block; margin: auto; width: 22px; height: 22px; fill: none;
+      stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round }
+    .tool-text, footer > span { display: none }
+    footer { bottom: auto; top: max(8px, env(safe-area-inset-top)); align-items: center; font-size: 12px }
+    #status, #fullscreen { min-height: 44px }
+    #fullscreen { display: inline-block }
+  }
+</style>
+</head>
+<body>
+<canvas id="board" aria-label="Холст общей доски"></canvas>
+<canvas id="camera-preview" aria-hidden="true" hidden></canvas>
+<div id="brush-preview" aria-hidden="true" hidden><span></span></div>
+<img id="reference" alt="" hidden>
+<div id="scheme-playback" role="group" aria-label="Видео схемы" hidden>
+  <button id="scheme-play" type="button">Пуск</button>
+  <button id="scheme-back" type="button" aria-label="Назад на 0,1 секунды">−0,1 с</button>
+  <input id="scheme-time" type="range" min="0" max="0" step="0.01" value="0" aria-label="Позиция в видео">
+  <button id="scheme-forward" type="button" aria-label="Вперёд на 0,1 секунды">+0,1 с</button>
+</div>
+<div id="remote-cursors" aria-hidden="true"></div>
+<header>
+  <nav aria-label="Инструменты рисования">
+    <button data-tool="brush" aria-pressed="true" aria-label="Кисть" title="Кисть"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4-.8L20 7l-3-3L5 16z"/></svg><span class="tool-text">Кисть</span></button>
+    <button data-tool="eraser" aria-pressed="false" aria-label="Ластик" title="Ластик"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 15 10-11 6 6-9 10H8zM9 10l7 7M11 20h9"/></svg><span class="tool-text">Ластик</span></button>
+    <button data-tool="pick" aria-pressed="false" aria-label="Пипетка" title="Пипетка"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m14 6 4 4m-3-5 2-2 4 4-2 2M15 8 5 18l-1 3 3-1L17 10"/></svg><span class="tool-text">Пипетка</span></button>
+    <button data-tool="fill" aria-pressed="false" aria-label="Заливка" title="Заливка"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 13 8-8 7 7-8 8zM3 13h14M9 3l5 5m6 7c1 1 2 2 2 3a2 2 0 0 1-4 0c0-1 1-2 2-3z"/></svg><span class="tool-text">Заливка</span></button>
+    <button data-tool="blur" aria-pressed="false" aria-label="Размытие" title="Размытие"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3c2 4 6 7 6 11a6 6 0 0 1-12 0c0-4 4-7 6-11zM9 15a3 3 0 0 0 3 3"/></svg><span class="tool-text">Размытие</span></button>
+    <button data-tool="hand" aria-pressed="false" aria-label="Рука" title="Рука"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 13V7a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a6 6 0 0 1-6 6h-1c-3 0-4-2-5-4l-3-4a1.5 1.5 0 0 1 2-2z"/></svg><span class="tool-text">Рука</span></button>
+    <button id="undo" aria-label="Отменить" title="Отменить (Ctrl+Z / ⌘Z)" disabled><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6 3 11l5 5M3 11h11a5 5 0 0 1 0 10"/></svg><span class="tool-text">Отменить</span></button>
+    <button id="reset-angle" aria-label="Выровнять холст" title="Выровнять холст" disabled><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2-5M5 3v5h5M12 9v6m-3-3h6"/></svg><span class="tool-text">Выровнять</span></button>
+    <label>Цвет <input id="color" type="color" value="#194c9e"></label>
+    <label>Размер <input id="size" type="range" min="1" max="512" value="8"></label>
+    <label>Непрозрачность <input id="opacity" type="range" min="1" max="100" value="100"></label>
+  </nav>
+</header>
+<footer>
+  <button id="status" type="button" aria-live="polite">Подключение…</button>
+  <span>ПКМ или пробел + перетаскивание · Колесо для масштаба · Alt + колесо для поворота</span>
+  <div class="view-buttons">
+    <button id="animation-toggle" type="button" aria-pressed="false">Анимация</button>
+    <button id="layers-button" type="button">Слои</button>
+    <button id="name-button" type="button">Имя</button>
+    <button id="fullscreen" type="button" aria-label="На весь экран" title="На весь экран" aria-pressed="false">⛶</button>
+  </div>
+</footer>
+<section id="timeline" aria-label="Шкала кадров" hidden>
+  <div class="timeline-controls">
+    <button id="animation-play" type="button">▶ Пуск</button>
+    <button id="frame-add" type="button">+ Кадр</button>
+    <button id="frame-copy" type="button">Копия</button>
+    <button id="frame-delete" type="button">Удалить кадр</button>
+    <label>Кадр/с <input id="animation-fps" type="number" min="1" max="24" value="8"></label>
+    <output id="animation-position"></output>
+    <output id="animation-save-status" aria-live="polite"></output>
+  </div>
+  <div id="frame-track" aria-label="Кадры"></div>
+</section>
+<div id="author-tip" role="tooltip" hidden></div>
+<dialog id="layers-panel" aria-labelledby="layers-title">
+  <h2 id="layers-title">Слои</h2>
+  <div id="layer-list"></div>
+  <form method="dialog">
+    <button id="layer-add" type="button">+ Слой</button>
+    <button>Закрыть</button>
+  </form>
+</dialog>
+<dialog id="name-panel" aria-labelledby="name-title">
+  <h2 id="name-title">Имя на доске</h2>
+  <form method="dialog">
+    <label>Отображаемое имя <input id="display-name" type="text" maxlength="32" autocomplete="nickname"></label>
+    <button value="save">Сохранить</button>
+    <button value="cancel">Отмена</button>
+  </form>
+</dialog>
+<dialog id="panel" aria-labelledby="panel-title">
+  <h2 id="panel-title">Управление доской</h2>
+  <form id="admin-login">
+    <label>Почта <input name="email" type="email" autocomplete="username" required></label>
+    <label>Пароль <input name="password" type="password" autocomplete="current-password" required></label>
+    <button>Войти</button>
+  </form>
+  <div id="admin-tools" hidden>
+    <button id="scheme">Схема</button>
+    <input id="scheme-file" type="file" accept="image/*,video/*,.gif,.mp4,.webm,.mov,.m4v,.ogv" hidden>
+    <button id="scheme-toggle" disabled>Скрыть схему</button>
+    <label>Прозрачность схемы <input id="scheme-transparency" type="range" min="0" max="100" value="68" disabled></label>
+    <button id="scheme-remove" disabled>Удалить схему</button>
+    <button id="board-export" type="button">Экспорт доски (JSON)</button>
+    <button id="board-import" type="button">Импорт мазков (JSON)</button>
+    <input id="board-import-file" type="file" accept=".json,application/json" hidden>
+    <button id="clear-board">Удалить всё с общей доски</button>
+    <button id="sign-out">Выйти</button>
+  </div>
+  <p id="admin-message" role="status"></p>
+  <form method="dialog"><button>Закрыть</button></form>
+</dialog>
+<script type="module">
+const firebaseConfig = {
+  apiKey: "AIzaSyCW1He4AAsxS07cYvlqHLD9TVF2t47UQ-I",
+  authDomain: "draw-ccfc3.firebaseapp.com",
+  projectId: "draw-ccfc3",
+  storageBucket: "draw-ccfc3.firebasestorage.app",
+  messagingSenderId: "1016096611827",
+  appId: "1:1016096611827:web:d66c427fdcc36236d94686",
+  databaseURL: "https://draw-ccfc3-default-rtdb.europe-west1.firebasedatabase.app"
+};
+
+const board = document.querySelector("#board");
+const ctx = board.getContext("2d", { alpha: false });
+const color = document.querySelector("#color");
+const size = document.querySelector("#size");
+const brushPreview = document.querySelector("#brush-preview");
+let brushPreviewTimer = 0;
+size.addEventListener("input", () => {
+  const width = toolSize();
+  const maxPreview = Math.min(board.clientWidth, board.clientHeight) * .84;
+  const diameter = Math.max(2, Math.min(maxPreview, width * camera.zoom));
+  brushPreview.style.width = brushPreview.style.height = diameter + "px";
+  brushPreview.firstElementChild.textContent = width + " px";
+  brushPreview.hidden = false;
+  clearTimeout(brushPreviewTimer);
+  brushPreviewTimer = setTimeout(() => { brushPreview.hidden = true; }, 850);
+});
+
+function toolSize() {
+  return tool === "blur" ? Math.min(80, Number(size.value)) : Number(size.value);
+}
+const status = document.querySelector("#status");
+const buttons = document.querySelectorAll("[data-tool]");
+const undoButton = document.querySelector("#undo");
+const undoHistory = [];
+const opacity = document.querySelector("#opacity");
+let shareCursor = () => {};
+let touchCursorHide = 0;
+const cursorLayer = document.querySelector("#remote-cursors");
+const remoteCursors = new Map();
+
+function positionCursors() {
+  for (const { marker, data } of remoteCursors.values()) {
+    const [x, y] = view([data.x, data.y]);
+    marker.style.transform = `translate(${x}px,${y}px)`;
+    marker.hidden = animationMode || Date.now() - data.updated > 15000;
+  }
+}
+
+function connectCursors(db, database, authSdk, auth) {
+  const cursors = db.ref(database, "whiteboard/cursors");
+  let own = null, online = false, enabled = false, timer = 0;
+  let pending = null, connectionVersion = 0;
+  const forget = id => {
+    remoteCursors.get(id)?.marker.remove();
+    remoteCursors.delete(id);
+  };
+  const update = snapshot => {
+    const data = snapshot.val();
+    if (snapshot.key === own?.key || ![data?.x, data?.y, data?.updated].every(Number.isFinite)) {
+      forget(snapshot.key);
+      return;
+    }
+    const marker = remoteCursors.get(snapshot.key)?.marker || document.createElement("span");
+    marker.className = data.touch ? "remote-cursor touch" : "remote-cursor";
+    marker.textContent = cleanName(data.name) || "Гость";
+    if (!marker.parentNode) cursorLayer.append(marker);
+    remoteCursors.set(snapshot.key, { marker, data });
+    positionCursors();
+  };
+  db.onChildAdded(cursors, update, () => {});
+  db.onChildChanged(cursors, update, () => {});
+  db.onChildRemoved(cursors, s => forget(s.key), () => {});
+  setInterval(positionCursors, 3000);
+
+  function attach() {
+    const version = ++connectionVersion;
+    enabled = false;
+    if (!online || !auth.currentUser) return;
+    own = db.push(cursors);
+    db.onDisconnect(own).remove().then(() => {
+      if (version === connectionVersion) enabled = true;
+    }).catch(() => {});
+  }
+  db.onValue(db.ref(database, ".info/connected"), s => {
+    online = s.val() === true;
+    attach();
+  });
+  authSdk.onAuthStateChanged(auth, () => {
+    if (enabled && own) db.remove(own).catch(() => {});
+    attach();
+  });
+  shareCursor = (point, touch = false) => {
+    if (!enabled || !own || (point && animationMode)) return;
+    if (!point) {
+      clearTimeout(timer);
+      timer = 0;
+      pending = null;
+      db.remove(own).catch(() => {});
+      return;
+    }
+    const [x, y] = world(point);
+    pending = { x, y, touch, name: displayName || "Гость" };
+    if (!timer) timer = setTimeout(() => {
+      timer = 0;
+      const owner = auth.currentUser?.uid;
+      if (enabled && owner && pending) {
+        db.set(own, { ...pending, owner, updated: db.serverTimestamp() }).catch(() => {});
+      }
+    }, 80);
+  };
+}
+const nameButton = document.querySelector("#name-button");
+const namePanel = document.querySelector("#name-panel");
+const nameInput = document.querySelector("#display-name");
+const authorTip = document.querySelector("#author-tip");
+let displayName = "";
+try { displayName = cleanName(localStorage.getItem("whiteboard-name")); } catch {}
+nameButton.onclick = () => {
+  nameInput.value = displayName;
+  namePanel.returnValue = "";
+  namePanel.showModal();
+};
+namePanel.querySelector("form").onsubmit = event => {
+  if (event.submitter?.value === "cancel") return;
+  displayName = cleanName(nameInput.value);
+  try { localStorage.setItem("whiteboard-name", displayName); } catch {}
+};
+
+function cleanName(value) {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 32) : "";
+}
+let undoing = false;
+const camera = { x: 0, y: 0, zoom: 1, angle: 0, cos: 1, sin: 0 };
+const actions = new Map();
+const sharedLayers = { count: 1, selected: 0, hidden: new Set() };
+const animationLayers = { count: 1, selected: 0, hidden: new Set() };
+const layersPanel = document.querySelector("#layers-panel");
+const layerList = document.querySelector("#layer-list");
+const layerAdd = document.querySelector("#layer-add");
+const maxLayers = 8;
+const layerCanvases = new Map();
+
+function currentLayers() { return animationMode ? animationLayers : sharedLayers; }
+
+function updateLayers() {
+  const layers = currentLayers();
+  layerAdd.disabled = layers.count >= maxLayers;
+  const rows = [];
+  for (let index = layers.count - 1; index >= 0; index--) {
+    const row = document.createElement("div");
+    row.className = "layer-row";
+    const select = document.createElement("button");
+    select.type = "button";
+    select.textContent = index === 0 ? "Базовый слой" : "Слой " + (index + 1);
+    select.setAttribute("aria-pressed", String(index === layers.selected));
+    select.onclick = () => {
+      layers.selected = index;
+      if (layers.hidden.delete(index)) redraw();
+      updateLayers();
+    };
+    const visibility = document.createElement("button");
+    visibility.type = "button";
+    visibility.textContent = layers.hidden.has(index) ? "Показать" : "Скрыть";
+    visibility.setAttribute("aria-label", visibility.textContent + " " + select.textContent.toLowerCase());
+    visibility.onclick = () => {
+      if (!layers.hidden.delete(index)) layers.hidden.add(index);
+      redraw();
+      updateLayers();
+    };
+    row.append(select, visibility);
+    rows.push(row);
+  }
+  layerList.replaceChildren(...rows);
+}
+document.querySelector("#layers-button").onclick = () => { updateLayers(); layersPanel.showModal(); };
+layerAdd.onclick = () => {
+  const layers = currentLayers();
+  if (layers.count >= maxLayers) return;
+  layers.selected = layers.count++;
+  redraw();
+  updateLayers();
+  if (animationMode) saveAnimation();
+};
+const animationToggle = document.querySelector("#animation-toggle");
+const timeline = document.querySelector("#timeline");
+const frameTrack = document.querySelector("#frame-track");
+const fpsInput = document.querySelector("#animation-fps");
+const animationPlay = document.querySelector("#animation-play");
+const frameDelete = document.querySelector("#frame-delete");
+const animationPosition = document.querySelector("#animation-position");
+const animationSaveStatus = document.querySelector("#animation-save-status");
+let animationMode = false, frameIndex = 0, playback = 0, saveTimer = 0;
+let animationStore;
+let animationFrames = [{ actions: new Map(), undo: [] }];
+
+function activeActions() {
+  return animationMode ? animationFrames[frameIndex].actions : actions;
+}
+
+function activeUndo() {
+  return animationMode ? animationFrames[frameIndex].undo : undoHistory;
+}
+
+function openAnimationStore() {
+  if (!animationStore) animationStore = new Promise((resolve, reject) => {
+    const request = indexedDB.open("draw-animation", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("projects");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("storage blocked"));
+  });
+  return animationStore;
+}
+
+let animationLoaded = false;
+async function loadAnimation() {
+  if (animationLoaded) return;
+  animationLoaded = true;
+  try {
+    const database = await openAnimationStore();
+    const data = await new Promise((resolve, reject) => {
+      const request = database.transaction("projects").objectStore("projects").get("local");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    if (!data?.frames?.length) return;
+    animationFrames = data.frames.map(entries => {
+      const frame = { actions: new Map(), undo: [] };
+      for (const action of entries) {
+        const id = "~" + String(++localId).padStart(12, "0");
+        receive(id, action, null, frame.actions);
+      }
+      return frame;
+    });
+    fpsInput.value = data.fps || 8;
+    if (Number.isInteger(data.layerCount)) {
+      animationLayers.count = Math.max(animationLayers.count, Math.min(maxLayers, data.layerCount));
+    }
+  } catch {
+    animationSaveStatus.textContent = "Память браузера недоступна";
+  }
+}
+
+function saveAnimation() {
+  animationSaveStatus.textContent = "Сохранение…";
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      const database = await openAnimationStore();
+      const transaction = database.transaction("projects", "readwrite");
+      const frames = animationFrames.map(frame => [...frame.actions.values()].map(entry => entry.action));
+      transaction.objectStore("projects").put({ frames, fps: animationFps(), layerCount: animationLayers.count }, "local");
+      transaction.oncomplete = () => { animationSaveStatus.textContent = "Сохранено в браузере"; };
+      transaction.onerror = transaction.onabort = () => {
+        animationSaveStatus.textContent = "Не удалось сохранить анимацию";
+      };
+    } catch {
+      animationSaveStatus.textContent = "Не удалось сохранить анимацию";
+    }
+  }, 150);
+}
+
+function animationFps() {
+  return Math.max(1, Math.min(24, Math.round(Number(fpsInput.value)) || 8));
+}
+
+function stopAnimation() {
+  clearInterval(playback);
+  playback = 0;
+  animationPlay.textContent = "▶ Пуск";
+}
+
+function updateTimeline() {
+  animationPosition.textContent = `Кадр ${frameIndex + 1} / ${animationFrames.length} · ${(frameIndex / animationFps()).toFixed(2)} с`;
+  frameDelete.disabled = animationFrames.length === 1;
+  if (frameTrack.children.length !== animationFrames.length) {
+    frameTrack.replaceChildren(...animationFrames.map((_, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = String(index + 1);
+      button.setAttribute("aria-label", "Кадр " + (index + 1));
+      button.onclick = () => {
+        stopAnimation();
+        showAnimationFrame(index);
+      };
+      return button;
+    }));
+  }
+  for (const [index, button] of [...frameTrack.children].entries()) {
+    button.toggleAttribute("data-drawn", animationFrames[index].actions.size > 0);
+    button.title = `Кадр ${index + 1} · ${(index / animationFps()).toFixed(2)} с`;
+    if (index === frameIndex) button.setAttribute("aria-current", "step");
+    else button.removeAttribute("aria-current");
+  }
+  if (!playback) frameTrack.children[frameIndex]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function showAnimationFrame(index) {
+  if (stroke) endStroke(Boolean(stroke.last || stroke.pending.length) && !stroke.tap);
+  finishCamera();
+  frameIndex = index;
+  rebuildOrder = true;
+  remember([]);
+  redraw();
+  updateTimeline();
+}
+
+animationToggle.onclick = async () => {
+  animationToggle.disabled = true;
+  if (!animationMode) await loadAnimation();
+  if (stroke) endStroke(Boolean(stroke.last || stroke.pending.length) && !stroke.tap);
+  stopAnimation();
+  shareCursor(null);
+  animationMode = !animationMode;
+  updateLayers();
+  timeline.hidden = !animationMode;
+  document.body.classList.toggle("animation-mode", animationMode);
+  animationToggle.setAttribute("aria-pressed", String(animationMode));
+  animationToggle.textContent = animationMode ? "К доске" : "Анимация";
+  showAnimationFrame(frameIndex);
+  animationToggle.disabled = false;
+};
+
+function insertAnimationFrame(copy) {
+  stopAnimation();
+  if (stroke) endStroke(Boolean(stroke.last || stroke.pending.length) && !stroke.tap);
+  animationFrames.splice(frameIndex + 1, 0, { actions: new Map(copy ? activeActions() : []), undo: [] });
+  showAnimationFrame(frameIndex + 1);
+  saveAnimation();
+}
+document.querySelector("#frame-add").onclick = () => insertAnimationFrame(false);
+document.querySelector("#frame-copy").onclick = () => insertAnimationFrame(true);
+frameDelete.onclick = () => {
+  if (animationFrames.length === 1) return;
+  stopAnimation();
+  if (stroke) endStroke(Boolean(stroke.last || stroke.pending.length) && !stroke.tap);
+  animationFrames.splice(frameIndex, 1);
+  showAnimationFrame(Math.min(frameIndex, animationFrames.length - 1));
+  saveAnimation();
+};
+animationPlay.onclick = () => {
+  if (playback) { stopAnimation(); return; }
+  if (animationFrames.length < 2) return;
+  playback = setInterval(() => showAnimationFrame((frameIndex + 1) % animationFrames.length), 1000 / animationFps());
+  animationPlay.textContent = "Ⅱ Пауза";
+};
+fpsInput.onchange = () => {
+  stopAnimation();
+  fpsInput.value = animationFps();
+  updateTimeline();
+  saveAnimation();
+};
+const coarse = matchMedia("(pointer: coarse)");
+const panel = document.querySelector("#panel");
+const login = document.querySelector("#admin-login");
+const adminTools = document.querySelector("#admin-tools");
+const adminMessage = document.querySelector("#admin-message");
+const clearBoard = document.querySelector("#clear-board");
+const schemeFile = document.querySelector("#scheme-file");
+const schemeRemove = document.querySelector("#scheme-remove");
+let reference = document.querySelector("#reference");
+const schemeToggle = document.querySelector("#scheme-toggle");
+const schemeTransparency = document.querySelector("#scheme-transparency");
+const schemePlayback = document.querySelector("#scheme-playback");
+const schemePlay = document.querySelector("#scheme-play");
+const schemeTime = document.querySelector("#scheme-time");
+let schemeLoad = 0;
+let scheme = null;
+let adminAvailable = false;
+let taps = 0, lastTap = 0;
+let streamTimer = 0, lastStream = -Infinity;
+status.onclick = () => {
+  const now = performance.now();
+  taps = now - lastTap < 650 ? taps + 1 : 1;
+  lastTap = now;
+  if (taps !== 7) return;
+  taps = 0;
+  if (!adminAvailable) adminMessage.textContent = "Вход пока недоступен";
+  if (!panel.open) panel.showModal();
+};
+document.querySelector("#scheme").onclick = () => schemeFile.click();
+function refreshSchemeControls() {
+  const video = scheme?.video ? reference : null;
+  schemeToggle.disabled = schemeTransparency.disabled = schemeRemove.disabled = !scheme;
+  schemeToggle.textContent = reference.hidden && scheme ? "Показать схему" : "Скрыть схему";
+  reference.style.opacity = String(1 - Number(schemeTransparency.value) / 100);
+  schemePlayback.hidden = !video || reference.hidden;
+  if (video) {
+    schemePlay.textContent = video.paused ? "Пуск" : "Пауза";
+    schemeTime.max = Number.isFinite(video.duration) ? video.duration : 0;
+    schemeTime.value = video.currentTime;
+  }
+}
+
+function playScheme() {
+  reference.play().catch(() => refreshSchemeControls());
+}
+
+schemeToggle.onclick = () => {
+  if (!scheme) return;
+  reference.hidden = !reference.hidden;
+  if (scheme.video) {
+    if (reference.hidden) {
+      scheme.resume = !reference.paused;
+      reference.pause();
+    } else if (scheme.resume) playScheme();
+  }
+  refreshSchemeControls();
+};
+schemeTransparency.oninput = refreshSchemeControls;
+schemePlay.onclick = () => {
+  if (!scheme?.video) return;
+  if (reference.paused) playScheme();
+  else reference.pause();
+};
+function seekScheme(time) {
+  if (!scheme?.video || !Number.isFinite(reference.duration)) return;
+  reference.pause();
+  reference.currentTime = Math.max(0, Math.min(reference.duration, time));
+  refreshSchemeControls();
+}
+schemeTime.oninput = () => seekScheme(Number(schemeTime.value));
+document.querySelector("#scheme-back").onclick = () => seekScheme(reference.currentTime - .1);
+document.querySelector("#scheme-forward").onclick = () => seekScheme(reference.currentTime + .1);
+
+function releaseScheme() {
+  if (!scheme) return;
+  if (scheme.video) reference.pause();
+  reference.hidden = true;
+  reference.removeAttribute("src");
+  if (scheme.video) reference.load();
+  URL.revokeObjectURL(scheme.url);
+  scheme = null;
+}
+schemeRemove.onclick = () => {
+  ++schemeLoad;
+  releaseScheme();
+  refreshSchemeControls();
+};
+
+schemeFile.onchange = async () => {
+  const file = schemeFile.files[0];
+  schemeFile.value = "";
+  if (!file) return;
+  const version = ++schemeLoad;
+  const url = URL.createObjectURL(file);
+  const video = file.type.startsWith("video/") || /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name);
+  const media = video ? document.createElement("video") : new Image();
+  let timer;
+  try {
+    if (video) {
+      media.muted = media.playsInline = media.loop = true;
+      media.preload = "auto";
+      await new Promise((resolve, reject) => {
+        media.onloadedmetadata = resolve;
+        media.onerror = reject;
+        timer = setTimeout(reject, 15000);
+        media.src = url;
+      });
+    } else {
+      media.alt = "";
+      media.src = url;
+      await media.decode();
+    }
+    if (version !== schemeLoad) {
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const width = video ? media.videoWidth : media.naturalWidth;
+    const height = video ? media.videoHeight : media.naturalHeight;
+    if (!width || !height) throw new Error("missing dimensions");
+    const cos = Math.abs(camera.cos), sin = Math.abs(camera.sin);
+    const projectedWidth = width * cos + height * sin;
+    const projectedHeight = width * sin + height * cos;
+    const scale = Math.min(board.clientWidth * .85 / projectedWidth,
+      board.clientHeight * .8 / projectedHeight, 1) / camera.zoom;
+    const w = width * scale, h = height * scale;
+    const [cx, cy] = world([board.clientWidth / 2, board.clientHeight / 2]);
+    releaseScheme();
+    scheme = { url, video, x: cx - w / 2, y: cy - h / 2, w, h };
+    media.id = "reference";
+    reference.replaceWith(media);
+    reference = media;
+    if (video) {
+      media.onloadedmetadata = media.onerror = null;
+      media.onplay = media.onpause = media.ontimeupdate = refreshSchemeControls;
+    }
+    positionScheme();
+    refreshSchemeControls();
+    if (video) playScheme();
+    adminMessage.textContent = "";
+  } catch {
+    URL.revokeObjectURL(url);
+    if (version === schemeLoad) adminMessage.textContent = "Браузер не смог открыть этот файл.";
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+function positionScheme() {
+  if (!scheme) return;
+  const { x, y, w, h } = scheme;
+  reference.style.width = (w * camera.zoom) + "px";
+  reference.style.height = (h * camera.zoom) + "px";
+  const [left, top] = view([x, y]);
+  reference.style.transform = `translate(${left}px,${top}px) rotate(${camera.angle}rad)`;
+}
+let tool = "brush", space = false, pan = null, stroke = null;
+let ordered = [], painted = 0, dirty = true, rebuildOrder = false, frame = 0, localId = 0;
+let writeAction = null, deleteActions = null, loading = Boolean(firebaseConfig.databaseURL);
+const touches = new Map();
+let gesture = null, touchNavigation = false;
+
+for (const button of buttons) button.onclick = event => {
+  select(button.dataset.tool);
+  if (event.detail) button.blur();
+};
+undoButton.onclick = undo;
+const resetAngle = document.querySelector("#reset-angle");
+resetAngle.onclick = () => {
+  const center = [board.clientWidth / 2, board.clientHeight / 2];
+  transformView(center, center, 1, -camera.angle);
+};
+
+const fullscreen = document.querySelector("#fullscreen");
+function focusMode(active) {
+  document.body.classList.toggle("focus-mode", active);
+  const label = active ? "Показать инструменты" : "На весь экран";
+  fullscreen.setAttribute("aria-label", label);
+  fullscreen.title = label;
+  fullscreen.setAttribute("aria-pressed", String(active));
+  fullscreen.textContent = active ? "×" : "⛶";
+}
+fullscreen.onclick = async () => {
+  const active = !document.body.classList.contains("focus-mode");
+  focusMode(active);
+  try {
+    if (active && document.fullscreenEnabled) await document.documentElement.requestFullscreen();
+    if (!active && document.fullscreenElement === document.documentElement) await document.exitFullscreen();
+  } catch { /* The tools can still be hidden in browsers that restrict fullscreen. */ }
+};
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement) focusMode(false);
+});
+function select(next) {
+  tool = next;
+  cursor();
+  for (const button of buttons) {
+    button.setAttribute("aria-pressed", String(button.dataset.tool === tool));
+  }
+}
+
+function surface(width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+function screen(e) { return [e.clientX, e.clientY]; }
+function world(point) { return worldInView(point, camera); }
+function worldInView([x, y], viewport) {
+  const dx = (x - viewport.x) / viewport.zoom, dy = (y - viewport.y) / viewport.zoom;
+  return [dx * viewport.cos + dy * viewport.sin, dy * viewport.cos - dx * viewport.sin];
+}
+function view([x, y]) {
+  return [camera.x + (x * camera.cos - y * camera.sin) * camera.zoom,
+    camera.y + (x * camera.sin + y * camera.cos) * camera.zoom];
+}
+function rectangleBounds(x, y, w, h, angle) {
+  const dx = w * Math.cos(angle), dy = w * Math.sin(angle);
+  const ux = -h * Math.sin(angle), uy = h * Math.cos(angle);
+  return [x + Math.min(0, dx) + Math.min(0, ux), y + Math.min(0, dy) + Math.min(0, uy),
+    x + Math.max(0, dx) + Math.max(0, ux), y + Math.max(0, dy) + Math.max(0, uy)];
+}
+function pixel([x, y]) { return [x * board.width / board.clientWidth, y * board.height / board.clientHeight]; }
+
+const cameraPreview = document.querySelector("#camera-preview");
+let previewView = null, previewTarget = null, cameraIdle = 0, previewTimer = 0, settlingCamera = false;
+
+function captureCameraPreview() {
+  if (cameraPreview.width !== board.width) cameraPreview.width = board.width;
+  if (cameraPreview.height !== board.height) cameraPreview.height = board.height;
+  const previewContext = cameraPreview.getContext("2d", { alpha: false });
+  previewContext.drawImage(board, 0, 0);
+  previewView = renderedView;
+}
+
+function moveCamera() {
+  if (stroke && !stroke.tap) { redraw(); return; }
+  if (!previewView) {
+    if (!renderedView) { redraw(); return; }
+    captureCameraPreview();
+    board.style.opacity = "0";
+    cameraPreview.hidden = false;
+  }
+  authorTip.hidden = true;
+  settlingCamera = false;
+  clearTimeout(cameraIdle);
+  cameraIdle = setTimeout(() => {
+    settlingCamera = true;
+    previewTarget = null;
+    schedule();
+  }, 100);
+  schedule();
+}
+
+function queueCameraRefresh() {
+  if (previewTimer) return;
+  previewTimer = setTimeout(() => {
+    previewTimer = 0;
+    if (!previewView || settlingCamera || previewTarget) return;
+    previewTarget = { ...camera };
+    schedule();
+  }, 70);
+}
+
+function finishCamera() {
+  if (!previewView) return;
+  clearTimeout(cameraIdle);
+  clearTimeout(previewTimer);
+  cameraIdle = previewTimer = 0;
+  settlingCamera = false;
+  previewView = previewTarget = null;
+  cameraPreview.hidden = true;
+  board.style.opacity = "";
+  schedule();
+}
+
+function updateCameraPreview() {
+  const scale = camera.zoom / previewView.zoom;
+  const angle = camera.angle - previewView.angle;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const x = camera.x - scale * (previewView.x * cos - previewView.y * sin);
+  const y = camera.y - scale * (previewView.x * sin + previewView.y * cos);
+  cameraPreview.style.transform = `translate(${x}px,${y}px) rotate(${angle}rad) scale(${scale})`;
+  positionScheme();
+  positionCursors();
+}
+
+function resize() {
+  finishCamera();
+  renderedView = null;
+  const ratio = Math.min(devicePixelRatio || 1, coarse.matches ? 1.25 : 2,
+    (coarse.matches ? 1600 : 2560) / Math.max(board.clientWidth, board.clientHeight));
+  board.width = Math.max(1, Math.round(board.clientWidth * ratio));
+  board.height = Math.max(1, Math.round(board.clientHeight * ratio));
+  redraw();
+}
+function redraw() { dirty = true; authorTip.hidden = true; positionScheme(); positionCursors(); schedule(); }
+function schedule() {
+  if (!frame) frame = requestAnimationFrame(() => {
+    frame = 0;
+    if (previewView) {
+      updateCameraPreview();
+      if (settlingCamera) {
+        if (render(performance.now() + 5)) finishCamera();
+      } else if (previewTarget) {
+        if (render(performance.now() + 4, previewTarget)) {
+          captureCameraPreview();
+          previewTarget = null;
+          updateCameraPreview();
+          queueCameraRefresh();
+        }
+      } else {
+        queueCameraRefresh();
+      }
+      return;
+    }
+    flushStroke();
+    render(performance.now() + 6);
+  });
+}
+
+function path(context, points, width, paint) {
+  context.lineWidth = width;
+  context.lineCap = context.lineJoin = "round";
+  context.strokeStyle = context.fillStyle = paint;
+  context.beginPath();
+  const [x, y] = points[0];
+  if (points.length === 1) {
+    context.arc(x, y, width / 2, 0, 2 * Math.PI);
+    context.fill();
+    return;
+  }
+  context.moveTo(x, y);
+  for (const point of points.slice(1)) context.lineTo(...point);
+  context.stroke();
+}
+
+let renderedView = null;
+function render(deadline = Infinity, viewport = camera) {
+  const visible = activeActions();
+  if (rebuildOrder) {
+    ordered = [...visible.keys()].sort();
+    rebuildOrder = false;
+  }
+  const sx = board.width / board.clientWidth, sy = board.height / board.clientHeight;
+  const layers = currentLayers();
+  const compositing = layers.count > 1 || layers.hidden.size > 0;
+  let compositeDirty = false;
+  const layerContexts = compositing ? new Map() : null;
+  if (dirty || !renderedView || renderedView.x !== viewport.x || renderedView.y !== viewport.y
+      || renderedView.zoom !== viewport.zoom || renderedView.angle !== viewport.angle) {
+    if (compositing) {
+      for (const [index, canvas] of layerCanvases) {
+        if (index >= layers.count || layers.hidden.has(index) || canvas.width !== board.width || canvas.height !== board.height) {
+          layerCanvases.delete(index);
+        } else {
+          const context = canvas.getContext("2d");
+          context.setTransform(1, 0, 0, 1, 0, 0);
+          context.clearRect(0, 0, canvas.width, canvas.height);
+        }
+      }
+      compositeDirty = true;
+    } else layerCanvases.clear();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, board.width, board.height);
+    painted = 0;
+    dirty = false;
+    renderedView = { ...viewport };
+  }
+  const { zoom, cos, sin } = viewport;
+  const transform = [sx * zoom * cos, sy * zoom * sin, -sx * zoom * sin, sy * zoom * cos,
+    sx * viewport.x, sy * viewport.y];
+  ctx.setTransform(...transform);
+
+  function composite() {
+    if (!compositeDirty) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, board.width, board.height);
+    for (let index = 0; index < layers.count; index++) {
+      const canvas = layerCanvases.get(index);
+      if (canvas && !layers.hidden.has(index)) ctx.drawImage(canvas, 0, 0);
+    }
+    ctx.restore();
+  }
+  const [x0, y0] = worldInView([0, 0], viewport);
+  const [left, top, right, bottom] = rectangleBounds(x0, y0, board.clientWidth / zoom,
+    board.clientHeight / zoom, -viewport.angle);
+  let checked = 0;
+  while (painted < ordered.length) {
+    if (deadline !== Infinity && checked++ % 64 === 0 && performance.now() >= deadline) {
+      composite();
+      schedule();
+      return false;
+    }
+    const entry = visible.get(ordered[painted]);
+    const action = entry.action;
+    const layer = action.layer || 0;
+    const [x, y, r, b] = entry.bounds;
+    if (layers.hidden.has(layer) || r < left || b < top || x > right || y > bottom) {
+      painted++;
+      continue;
+    }
+    if (entry.waiting) { composite(); return false; }
+    let target = ctx;
+    if (compositing) {
+      target = layerContexts.get(layer);
+      if (!target) {
+        let canvas = layerCanvases.get(layer);
+        if (!canvas) {
+          canvas = surface(board.width, board.height);
+          layerCanvases.set(layer, canvas);
+        }
+        target = canvas.getContext("2d");
+        target.setTransform(...transform);
+        layerContexts.set(layer, target);
+      }
+      compositeDirty = true;
+    }
+    target.globalAlpha = action.opacity ?? 1;
+    if (action.erase && compositing) target.globalCompositeOperation = "destination-out";
+    if (entry.image) {
+      target.save();
+      target.translate(action.x, action.y);
+      target.rotate(action.angle || 0);
+      target.drawImage(entry.image, 0, 0, action.w, action.h);
+      target.restore();
+    } else if (!action.png) path(target, action.points, strokeWidth(action), action.color);
+    target.globalAlpha = 1;
+    if (action.erase && compositing) target.globalCompositeOperation = "source-over";
+    painted++;
+  }
+  composite();
+  return true;
+}
+
+function strokeWidth(action) { return action.diameter ?? action.width; }
+
+function valid(a) {
+  if (!a || typeof a !== "object") return false;
+  if (a.layer !== undefined && (!Number.isInteger(a.layer) || a.layer < 0 || a.layer >= maxLayers)) return false;
+  if (a.opacity !== undefined && (!Number.isFinite(a.opacity) || a.opacity < 0 || a.opacity > 1)) return false;
+  if (a.png) {
+    return typeof a.png === "string" && a.png.startsWith("data:image/png;base64,")
+      && a.png.length < 8_000_000 && [a.x, a.y, a.w, a.h].every(Number.isFinite)
+      && a.w > 0 && a.h > 0 && (a.angle === undefined || Number.isFinite(a.angle));
+  }
+  if (a.diameter !== undefined && (!Number.isFinite(a.diameter) || a.diameter <= 80 || a.diameter > 512)) return false;
+  return typeof a.color === "string" && /^#[0-9a-f]{6}$/i.test(a.color)
+    && Number.isFinite(a.width) && a.width > 0 && a.width <= 80
+    && Array.isArray(a.points) && a.points.length > 0 && a.points.length <= 128
+    && a.points.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+}
+
+function receive(id, action, image, destination = actions, deferRender = false) {
+  const existed = destination.has(id);
+  if (!valid(action)) {
+    if (existed) remove(id, destination);
+    return;
+  }
+  let bounds;
+  if (action.png) bounds = rectangleBounds(action.x, action.y, action.w, action.h, action.angle || 0);
+  else {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const [x, y] of action.points) {
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+    const radius = strokeWidth(action) / 2;
+    bounds = [left - radius, top - radius, right + radius, bottom + radius];
+  }
+  const entry = { action, image, bounds, waiting: Boolean(action.png && !image) };
+  destination.set(id, entry);
+  const layers = destination === actions ? sharedLayers : animationLayers;
+  if (action.layer >= layers.count) {
+    layers.count = action.layer + 1;
+    if (layers === currentLayers()) {
+      dirty = true;
+      if (layersPanel.open) updateLayers();
+    }
+  }
+  if (destination === activeActions() && !deferRender) {
+    if (!rebuildOrder && !existed && (!ordered.length || id > ordered[ordered.length - 1])) ordered.push(id);
+    else {
+      if (!existed) rebuildOrder = true;
+      dirty = true;
+    }
+    schedule();
+  }
+  if (entry.waiting) {
+    const decoded = new Image();
+    decoded.src = action.png;
+    decoded.decode().then(() => { entry.image = decoded; }).catch(() => {
+      status.textContent = "Не удалось загрузить сохранённую заливку или размытие";
+    }).finally(() => { entry.waiting = false; schedule(); });
+  }
+}
+
+function remove(id, destination = actions) {
+  if (!destination.delete(id) || destination !== activeActions()) return;
+  rebuildOrder = true;
+  redraw();
+}
+
+function remember(ids) {
+  const history = activeUndo();
+  if (ids.length) {
+    history.push(ids);
+    if (animationMode) {
+      updateTimeline();
+      saveAnimation();
+    }
+  }
+  undoButton.disabled = undoing || !history.length;
+}
+
+function publish(action, image, group) {
+  action.name = displayName || "Гость";
+  action.layer = currentLayers().selected;
+  let id;
+  if (!animationMode && writeAction) id = writeAction(action, image);
+  else {
+    id = "~" + String(++localId).padStart(12, "0");
+    receive(id, action, image, activeActions());
+  }
+  if (group) group.push(id);
+  else remember([id]);
+}
+
+async function undo() {
+  if (undoing) return;
+  if (stroke) endStroke(Boolean(stroke.last || stroke.pending.length) && !stroke.tap);
+  const history = activeUndo();
+  const destination = activeActions();
+  let ids = [];
+  while (!ids.length && history.length) {
+    ids = history.pop().filter(id => destination.has(id));
+  }
+  if (!ids.length) {
+    remember([]);
+    return;
+  }
+  const undoIndex = history.length;
+  undoing = true;
+  remember([]);
+  try {
+    const shared = ids.filter(id => !id.startsWith("~"));
+    if (shared.length) await deleteActions(shared);
+    for (const id of ids) if (id.startsWith("~")) remove(id, destination);
+    if (destination !== actions) {
+      updateTimeline();
+      saveAnimation();
+    }
+  } catch {
+    history.splice(undoIndex, 0, ids);
+    status.textContent = "Не удалось отменить изменение";
+  } finally {
+    undoing = false;
+    remember([]);
+  }
+}
+
+async function connect() {
+  if (!firebaseConfig.databaseURL) { status.textContent = "Локальная доска · Укажи databaseURL"; return; }
+  try {
+    const authModule = import("https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js");
+    const [{ initializeApp }, db] = await Promise.all([
+      import("https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js"),
+      import("https://www.gstatic.com/firebasejs/13.2.0/firebase-database.js")
+    ]);
+    const app = initializeApp(firebaseConfig);
+    const database = db.getDatabase(app);
+    let auth;
+    const log = db.ref(database, "whiteboard/actions");
+    let online = false, denied = false, writeError = false;
+    let previewReady = false, initialReceived = false, historyReady = false, guestReady = false, queueFrame = 0;
+    const history = [];
+    const previewIds = new Set();
+    let nextAction = 0;
+
+    function report() {
+      status.textContent = denied ? "Локальная доска · Доступ к базе закрыт"
+        : writeError ? "Не удалось сохранить изменение"
+        : !historyReady ? (previewReady ? "Догружаем историю…" : "Загрузка общей доски…")
+        : !guestReady ? "Подключение к общей доске…"
+        : online ? "Общая доска · В сети" : "Нет связи · Изменения в очереди";
+    }
+    function fail() {
+      loading = false;
+      denied = true;
+      writeAction = null;
+      report();
+    }
+    db.onValue(db.ref(database, ".info/connected"), s => { online = s.val(); report(); });
+
+    function applyHistoryChange(change, snapshot, deferRender = false) {
+      if (change === "remove") remove(snapshot.key);
+      else if (change === "change" || !actions.has(snapshot.key)) {
+        receive(snapshot.key, snapshot.val(), null, actions, deferRender && change === "add");
+      }
+    }
+
+    function completeHistory() {
+      historyReady = true;
+      if (previewReady && !animationMode) {
+        rebuildOrder = true;
+        redraw();
+      }
+      enableDrawing();
+    }
+
+    function drainHistory() {
+      queueFrame = 0;
+      const deadline = performance.now() + 5;
+      do {
+        const [change, snapshot] = history[nextAction++];
+        applyHistoryChange(change, snapshot, previewReady);
+      } while (nextAction < history.length && performance.now() < deadline);
+      if (nextAction < history.length) queueFrame = requestAnimationFrame(drainHistory);
+      else {
+        history.length = nextAction = 0;
+        if (initialReceived) completeHistory();
+      }
+    }
+
+    function handle(change, snapshot) {
+      if (historyReady) applyHistoryChange(change, snapshot);
+      else {
+        history.push([change, snapshot]);
+        if (!queueFrame) queueFrame = requestAnimationFrame(drainHistory);
+      }
+    }
+
+    function startHistory() {
+      db.onChildAdded(log, s => handle("add", s), fail);
+      db.onChildChanged(log, s => handle("change", s), fail);
+      db.onChildRemoved(log, s => handle("remove", s), fail);
+      db.onValue(log, snapshot => {
+        for (const id of previewIds) {
+          if (!snapshot.hasChild(id)) remove(id);
+        }
+        previewIds.clear();
+        initialReceived = true;
+        if (!queueFrame) completeHistory();
+      }, fail, { onlyOnce: true });
+    }
+
+    // Load a small window first, but never let it hold up the full board.
+    let historyStarted = false;
+    function startHistoryOnce() {
+      if (historyStarted) return;
+      historyStarted = true;
+      clearTimeout(previewDeadline);
+      startHistory();
+    }
+    const previewDeadline = setTimeout(startHistoryOnce, 1200);
+    db.get(db.query(log, db.limitToLast(200))).then(snapshot => {
+      if (initialReceived || denied) return;
+      snapshot.forEach(child => {
+        if (!actions.has(child.key)) {
+          previewIds.add(child.key);
+          receive(child.key, child.val());
+        }
+      });
+      previewReady = true;
+      enableDrawing();
+    }).catch(() => {}).finally(startHistoryOnce);
+
+    function enableDrawing() {
+      if (denied) return;
+      if (historyReady && guestReady) loading = false;
+      if (!writeAction && guestReady && (previewReady || historyReady)) {
+        writeAction = (action, image) => {
+          const item = db.push(log);
+          receive(item.key, action, image);
+          const owner = auth.currentUser?.uid;
+          db.set(item, owner ? { ...action, owner } : action).then(() => { writeError = false; report(); }).catch(() => {
+            remove(item.key);
+            writeError = true;
+            report();
+          });
+          return item.key;
+        };
+        deleteActions = ids => db.update(log, Object.fromEntries(ids.map(id => [id, null])));
+      }
+      report();
+    }
+
+    const authSdk = await authModule;
+    auth = authSdk.getAuth(app);
+    await auth.authStateReady();
+    if (!auth.currentUser) await authSdk.signInAnonymously(auth).catch(() => {});
+    configurePanel(authSdk, auth, db, database);
+    connectCursors(db, database, authSdk, auth);
+    guestReady = true;
+    enableDrawing();
+  } catch {
+    loading = false;
+    status.textContent = "Локальная доска · Firebase недоступен";
+  }
+}
+
+function configurePanel(authSdk, auth, db, database) {
+  const admin = db.ref(database, "adminUid");
+  const log = db.ref(database, "whiteboard/actions");
+  const exportButton = document.querySelector("#board-export");
+  const importButton = document.querySelector("#board-import");
+  const importFile = document.querySelector("#board-import-file");
+  let boardTransfer = false;
+  let adminUid = null;
+  let accountVersion = 0;
+  adminAvailable = true;
+  adminMessage.textContent = "";
+  let signingIn = false;
+  const submit = login.querySelector("button");
+
+  async function withDeadline(request, milliseconds = 12000) {
+    let timer;
+    try {
+      return await Promise.race([
+        request,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("deadline")), milliseconds);
+        })
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function checkAccess(user) {
+    const version = ++accountVersion;
+    adminUid = null;
+    login.hidden = false;
+    adminTools.hidden = true;
+    if (!user || user.isAnonymous) return;
+    adminMessage.textContent = "Проверяем доступ…";
+    try {
+      await withDeadline(db.get(admin));
+      if (version !== accountVersion || auth.currentUser?.uid !== user.uid) return;
+      adminUid = user.uid;
+      login.hidden = true;
+      adminTools.hidden = false;
+      adminMessage.textContent = "";
+    } catch (error) {
+      if (version !== accountVersion || auth.currentUser?.uid !== user.uid) return;
+      const denied = /permission.denied/i.test(String(error.code || error.message));
+      adminMessage.textContent = denied
+        ? "Нет доступа к панели. Проверь UID администратора в правилах Firebase."
+        : "Firebase не ответил при проверке доступа. Попробуй ещё раз.";
+    }
+  }
+
+  authSdk.onAuthStateChanged(auth, user => {
+    if (!signingIn) void checkAccess(user);
+  });
+  login.onsubmit = async event => {
+    event.preventDefault();
+    if (signingIn) return;
+    const fields = new FormData(login);
+    ++accountVersion;
+    signingIn = submit.disabled = true;
+    adminMessage.textContent = "Вход…";
+    try {
+      const { user } = await withDeadline(authSdk.signInWithEmailAndPassword(
+        auth, fields.get("email").trim(), fields.get("password")));
+      await checkAccess(user);
+    } catch (error) {
+      if (error.message === "deadline" || error.code === "auth/network-request-failed") {
+        adminMessage.textContent = "Firebase не ответил при входе. Проверь подключение и попробуй снова.";
+      } else if (error.code === "auth/too-many-requests") {
+        adminMessage.textContent = "Слишком много попыток. Попробуй позже.";
+      } else if (error.code === "auth/operation-not-allowed") {
+        adminMessage.textContent = "В Firebase отключён вход по почте и паролю.";
+      } else {
+        adminMessage.textContent = "Не удалось войти. Проверь почту и пароль.";
+      }
+    } finally {
+      login.elements.password.value = "";
+      signingIn = submit.disabled = false;
+    }
+  };
+  document.querySelector("#sign-out").onclick = async () => {
+    try {
+      await authSdk.signOut(auth);
+      await authSdk.signInAnonymously(auth);
+      adminMessage.textContent = "";
+    } catch {
+      adminMessage.textContent = "Не удалось восстановить гостевой вход";
+    }
+  };
+  function canTransferBoard() {
+    if (!adminUid || auth.currentUser?.uid !== adminUid || boardTransfer) return false;
+    if (!loading) return true;
+    adminMessage.textContent = "Подожди, пока загрузится общая доска.";
+    return false;
+  }
+
+  function setTransfer(active) {
+    boardTransfer = active;
+    exportButton.disabled = importButton.disabled = clearBoard.disabled = active;
+  }
+
+  exportButton.onclick = async () => {
+    if (!canTransferBoard()) return;
+    setTransfer(true);
+    adminMessage.textContent = "Готовим экспорт…";
+    try {
+      const snapshot = await withDeadline(db.get(log), 60000);
+      const data = JSON.stringify({ format: "draw-board-v1", actions: snapshot.val() || {} });
+      const url = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "draw-board-" + new Date().toISOString().slice(0, 10) + ".json";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      adminMessage.textContent = "Экспорт готов.";
+    } catch {
+      adminMessage.textContent = "Не удалось экспортировать доску. Попробуй ещё раз.";
+    } finally {
+      setTransfer(false);
+    }
+  };
+
+  importButton.onclick = () => { if (canTransferBoard()) importFile.click(); };
+  importFile.onchange = async () => {
+    const file = importFile.files[0];
+    importFile.value = "";
+    if (!file || !canTransferBoard()) return;
+    setTransfer(true);
+    adminMessage.textContent = "Проверяем файл…";
+    let added = 0, skipped = 0;
+    try {
+      if (file.size > 150 * 1024 * 1024) throw new Error("size");
+      const data = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+      const imported = data?.format === "draw-board-v1" ? data.actions : data;
+      if (!imported || typeof imported !== "object" || Array.isArray(imported)) throw new Error("format");
+      const entries = Object.entries(imported);
+      if (entries.some(([key, action]) => !/^[-_0-9A-Za-z]{1,120}$/.test(key) || !valid(action))) {
+        throw new Error("format");
+      }
+      if (!confirm("Добавить из файла только мазки, которых ещё нет на общей доске?")) {
+        adminMessage.textContent = "Импорт отменён.";
+        return;
+      }
+
+      const importingUser = adminUid;
+      let batch = [], batchSize = 0;
+      async function sendBatch() {
+        if (!batch.length) return;
+        if (auth.currentUser?.uid !== importingUser) throw new Error("account");
+        await db.update(log, Object.fromEntries(batch));
+        added += batch.length;
+        adminMessage.textContent = "Добавлено мазков: " + added;
+        batch = [];
+        batchSize = 0;
+      }
+
+      for (const [key, action] of entries) {
+        if (actions.has(key)) { skipped++; continue; }
+        const bytes = JSON.stringify(action).length * 3 + key.length;
+        if (batch.length >= 1000 || batchSize + bytes > 1_500_000) await sendBatch();
+        batch.push([key, action]);
+        batchSize += bytes;
+      }
+      await sendBatch();
+      adminMessage.textContent = `Добавлено: ${added}. Уже на доске: ${skipped}.`;
+    } catch (error) {
+      adminMessage.textContent = error.message === "size" ? "Файл больше 150 МБ."
+        : error instanceof SyntaxError || error.message === "format" ? "Выбери JSON экспорта этой доски."
+        : `Импорт прерван. Добавлено: ${added}. Можно повторить импорт того же файла.`;
+    } finally {
+      setTransfer(false);
+    }
+  };
+
+  clearBoard.onclick = async () => {
+    if (!adminUid || auth.currentUser?.uid !== adminUid || boardTransfer) return;
+    if (!confirm("Удалить все рисунки с общей доски для всех участников?")) return;
+    setTransfer(true);
+    try {
+      await db.remove(log);
+      adminMessage.textContent = "Общая доска очищена";
+    } catch {
+      adminMessage.textContent = "Не удалось очистить доску. Проверь правила Firebase";
+    } finally {
+      setTransfer(false);
+    }
+  };
+}
+
+function rasterAction(canvas, left, top, width, height, group) {
+  const [x, y] = world([left, top]);
+  publish({ x, y, w: width / camera.zoom, h: height / camera.zoom,
+    angle: -camera.angle, opacity: group ? stroke.opacity : Number(opacity.value) / 100, png: canvas.toDataURL() }, canvas, group);
+}
+
+function sample(left, top, width, height) {
+  const scale = Math.min(1, (coarse.matches ? 850 : 1200) / Math.max(width, height));
+  const image = surface(Math.max(1, Math.ceil(width * scale)), Math.max(1, Math.ceil(height * scale)));
+  const context = image.getContext("2d", { willReadFrequently: true });
+  const [sx, sy] = pixel([left, top]);
+  const [sw, sh] = pixel([width, height]);
+  context.drawImage(board, sx, sy, sw, sh, 0, 0, image.width, image.height);
+  return [image, context];
+}
+
+function fill([x, y]) {
+  if (!render()) return;
+  const width = board.clientWidth, height = board.clientHeight;
+  const [image, context] = sample(0, 0, width, height);
+  const w = image.width, h = image.height;
+  const pixels = context.getImageData(0, 0, w, h).data;
+  const patch = context.createImageData(w, h);
+  const start = Math.floor(y * h / height) * w + Math.floor(x * w / width);
+  const target = pixels.slice(start * 4, start * 4 + 3);
+  const rgb = [1, 3, 5].map(i => parseInt(color.value.slice(i, i + 2), 16));
+  if (target.every((value, i) => value === rgb[i])) return;
+
+  const queue = new Uint32Array(w * h);
+  let head = 0, tail = 0;
+  function visit(index) {
+    const offset = index * 4;
+    if (patch.data[offset + 3] || target.some((value, i) => Math.abs(value - pixels[offset + i]) > 20)) return;
+    patch.data.set(rgb, offset);
+    patch.data[offset + 3] = 255;
+    queue[tail++] = index;
+  }
+  visit(start);
+  while (head < tail) {
+    const i = queue[head++];
+    if (i % w) visit(i - 1);
+    if (i % w < w - 1) visit(i + 1);
+    if (i >= w) visit(i - w);
+    if (i < w * (h - 1)) visit(i + w);
+  }
+  // Replace the old fill color inside mixed edge pixels while keeping the contour's coverage.
+  function matchesFill(offset) {
+    return pixels[offset] === rgb[0] && pixels[offset + 1] === rgb[1] && pixels[offset + 2] === rgb[2];
+  }
+
+  function shadeEdge(index, step) {
+    const edge = (index + step) * 4, outside = (index + step * 2) * 4;
+    if (patch.data[edge + 3]) return;
+    if (matchesFill(edge)) {
+      patch.data.set(rgb, edge);
+      patch.data[edge + 3] = 255;
+      return;
+    }
+    if (patch.data[outside + 3] && !matchesFill(outside)) return;
+    let dot = 0, length = 0;
+    for (let c = 0; c < 3; c++) {
+      const direction = pixels[outside + c] - target[c];
+      dot += (pixels[edge + c] - target[c]) * direction;
+      length += direction * direction;
+    }
+    const coverage = dot / length;
+    if (!(coverage > 0 && coverage < .95)) return;
+    for (let c = 0; c < 3; c++) {
+      const expected = target[c] + (pixels[outside + c] - target[c]) * coverage;
+      if (Math.abs(pixels[edge + c] - expected) > 12) return;
+    }
+    for (let c = 0; c < 3; c++) {
+      patch.data[edge + c] = rgb[c] * (1 - coverage) + pixels[outside + c] * coverage;
+    }
+    patch.data[edge + 3] = 255;
+    if (matchesFill(outside)) {
+      patch.data.set(rgb, outside);
+      patch.data[outside + 3] = 255;
+    }
+  }
+
+  for (let j = 0; j < tail; j++) {
+    const i = queue[j], col = i % w;
+    if (col >= 2) shadeEdge(i, -1);
+    if (col + 2 < w) shadeEdge(i, 1);
+    if (i >= 2 * w) shadeEdge(i, -w);
+    if (i + 2 * w < w * h) shadeEdge(i, w);
+  }
+
+  context.putImageData(patch, 0, 0);
+  rasterAction(image, 0, 0, width, height);
+}
+
+function blur(points, width, group) {
+  if (!render()) return;
+  const projected = points.map(view);
+  const diameter = width * camera.zoom;
+  const padding = diameter * 1.5 + 4;
+  const xs = projected.map(p => p[0]), ys = projected.map(p => p[1]);
+  const left = Math.max(0, Math.floor(Math.min(...xs) - padding));
+  const top = Math.max(0, Math.floor(Math.min(...ys) - padding));
+  const w = Math.min(board.clientWidth, Math.ceil(Math.max(...xs) + padding)) - left;
+  const h = Math.min(board.clientHeight, Math.ceil(Math.max(...ys) + padding)) - top;
+  if (w <= 0 || h <= 0) return;
+  const [source] = sample(left, top, w, h);
+  const image = surface(source.width, source.height);
+  const out = image.getContext("2d");
+  const scale = image.width / w, sy = image.height / h;
+  const radius = Math.max(1, diameter * scale / 5);
+  if ("filter" in out) {
+    out.filter = "blur(" + radius + "px)";
+    out.drawImage(source, 0, 0);
+    out.filter = "none";
+  } else {
+    const small = surface(Math.max(1, Math.ceil(image.width / radius)), Math.max(1, Math.ceil(image.height / radius)));
+    small.getContext("2d").drawImage(source, 0, 0, small.width, small.height);
+    out.drawImage(small, 0, 0, image.width, image.height);
+  }
+  const mask = surface(image.width, image.height);
+  const m = mask.getContext("2d");
+  path(m, projected.map(([x, y]) => [(x - left) * scale, (y - top) * sy]), diameter * scale, "black");
+  out.globalCompositeOperation = "destination-in";
+  out.drawImage(mask, 0, 0);
+  rasterAction(image, left, top, w, h, group);
+}
+
+function sampleScheme(point) {
+  if (!scheme || reference.hidden || schemeTransparency.value === "100") return null;
+  if (scheme.video ? reference.readyState < 2 : !reference.complete) return null;
+  const width = scheme.video ? reference.videoWidth : reference.naturalWidth;
+  const height = scheme.video ? reference.videoHeight : reference.naturalHeight;
+  const [x, y] = world(point);
+  const u = (x - scheme.x) / scheme.w, v = (y - scheme.y) / scheme.h;
+  if (u < 0 || v < 0 || u >= 1 || v >= 1) return null;
+  const sample = surface(1, 1).getContext("2d");
+  sample.drawImage(reference, Math.floor(u * width),
+    Math.floor(v * height), 1, 1, 0, 0, 1, 1);
+  const rgba = sample.getImageData(0, 0, 1, 1).data;
+  return rgba[3] ? rgba : null;
+}
+
+function strokeDistanceSquared(x, y, [ax, ay], [bx, by]) {
+  const dx = bx - ax, dy = by - ay;
+  const length = dx * dx + dy * dy;
+  const t = length ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0;
+  return (x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2;
+}
+
+function inspectAuthor(point) {
+  const [x, y] = world(point);
+  const margin = 3 / camera.zoom;
+  authorTip.hidden = true;
+  const layers = currentLayers();
+  const visible = activeActions();
+  for (let layer = layers.count - 1; layer >= 0; layer--) {
+    if (layers.hidden.has(layer)) continue;
+    for (let i = painted - 1; i >= 0; i--) {
+      const entry = visible.get(ordered[i]);
+      if (!entry?.action.points || (entry.action.layer || 0) !== layer) continue;
+      const [left, top, right, bottom] = entry.bounds;
+      if (x < left - margin || x > right + margin || y < top - margin || y > bottom + margin) continue;
+      const { points, color, name } = entry.action;
+      const width = strokeWidth(entry.action);
+      const radius = width / 2 + (color === "#ffffff" ? 0 : margin);
+      const radiusSquared = radius * radius;
+      if (!points.some((p, j) => strokeDistanceSquared(x, y, points[Math.max(0, j - 1)], p) <= radiusSquared)) continue;
+      if (entry.action.erase) break;
+      if (color === "#ffffff") return;
+      authorTip.textContent = cleanName(name) || "Имя не указано";
+      authorTip.hidden = false;
+      authorTip.style.left = Math.max(4, Math.min(point[0] + 12, board.clientWidth - authorTip.offsetWidth - 4)) + "px";
+      authorTip.style.top = Math.max(4, Math.min(point[1] + 14, board.clientHeight - authorTip.offsetHeight - 4)) + "px";
+      return;
+    }
+  }
+}
+
+let hoverPoint = null, hoverFrame = 0;
+board.onpointerleave = event => {
+  hoverPoint = null;
+  authorTip.hidden = true;
+  if (event.pointerType !== "touch") shareCursor(null);
+};
+board.addEventListener("pointermove", event => {
+  if (event.pointerType !== "mouse" || event.buttons || stroke || pan) return;
+  hoverPoint = screen(event);
+  if (!hoverFrame) hoverFrame = requestAnimationFrame(() => {
+    hoverFrame = 0;
+    if (hoverPoint && !stroke && !pan && !previewView) inspectAuthor(hoverPoint);
+  });
+});
+
+function activate(point) {
+  const [x, y] = point;
+  if (x < 0 || y < 0 || x >= board.clientWidth || y >= board.clientHeight) return;
+  if (tool === "fill") fill(point);
+  if (tool === "pick") {
+    const source = sampleScheme(point);
+    if (!source && !render()) return;
+    const rgb = source || ctx.getImageData(...pixel(point).map(Math.floor), 1, 1).data;
+    color.value = "#" + Array.from(rgb.slice(0, 3), n => n.toString(16).padStart(2, "0")).join("");
+    select("brush");
+  }
+}
+
+function flushStroke(force = false) {
+  if (!stroke?.pending.length) return;
+  if (!force && coarse.matches && stroke.tool !== "blur") {
+    const remaining = 32 - (performance.now() - lastStream);
+    if (remaining > 0) {
+      if (!streamTimer) streamTimer = setTimeout(() => { streamTimer = 0; schedule(); }, remaining);
+      return;
+    }
+  }
+  if (streamTimer) { clearTimeout(streamTimer); streamTimer = 0; }
+  lastStream = performance.now();
+  while (stroke.pending.length) {
+    const points = stroke.pending.splice(0, 127);
+    if (stroke.last) points.unshift(stroke.last);
+    stroke.last = points[points.length - 1];
+    if (stroke.tool === "blur") blur(points, stroke.width, stroke.ids);
+    else {
+      const action = { points, width: Math.min(stroke.width, 80), color: stroke.color,
+        opacity: stroke.opacity, erase: stroke.tool === "eraser" };
+      // Older Firebase rules still validate width against the original 80 px limit.
+      if (stroke.width > 80) action.diameter = stroke.width;
+      publish(action, null, stroke.ids);
+    }
+  }
+}
+function endStroke(commit = true) {
+  if (!stroke) return;
+  if (commit && stroke.tap) activate(stroke.tap);
+  if (commit && !stroke.tap) {
+    if (!stroke.last && !stroke.pending.length) stroke.pending.push(stroke.start);
+    flushStroke(true);
+  }
+  if (stroke.ids) remember(stroke.ids);
+  stroke = null;
+}
+
+function transformView(from, to, factor, turn = 0) {
+  const anchor = world(from);
+  camera.zoom = Math.max(1e-12, Math.min(32, camera.zoom * factor));
+  camera.angle = Math.atan2(Math.sin(camera.angle + turn), Math.cos(camera.angle + turn));
+  if (Math.abs(camera.angle) < 1e-8) camera.angle = 0;
+  camera.cos = Math.cos(camera.angle);
+  camera.sin = Math.sin(camera.angle);
+  const [x, y] = view(anchor);
+  camera.x += to[0] - x;
+  camera.y += to[1] - y;
+  resetAngle.disabled = camera.angle === 0;
+  moveCamera();
+}
+function touchPair() {
+  const [[x, y], [u, v]] = [...touches.values()];
+  return { center: [(x + u) / 2, (y + v) / 2], distance: Math.hypot(u - x, v - y),
+    angle: Math.atan2(v - y, u - x) };
+}
+function cursor() {
+  board.classList.toggle("pan", space || tool === "hand");
+  board.classList.toggle("drag", Boolean(pan || gesture));
+}
+
+board.oncontextmenu = e => e.preventDefault();
+board.onpointerdown = e => {
+  brushPreview.hidden = true;
+  hoverPoint = null;
+  authorTip.hidden = true;
+  const rightMouse = e.pointerType === "mouse" && e.button === 2;
+  if (e.button !== 0 && !rightMouse) return;
+  const point = screen(e);
+  if (animationMode && playback) stopAnimation();
+  clearTimeout(touchCursorHide);
+  shareCursor(point, e.pointerType === "touch");
+  board.setPointerCapture(e.pointerId);
+  if (e.pointerType === "touch") {
+    touches.set(e.pointerId, point);
+    if (touches.size >= 2) {
+      if (stroke?.last) endStroke();
+      else endStroke(false);
+      pan = null;
+      touchNavigation = true;
+      gesture = touchPair();
+      cursor();
+    }
+    if (touchNavigation) return;
+  }
+  if (stroke || pan) return;
+  if (rightMouse || tool === "hand" || (space && e.pointerType !== "touch")) {
+    pan = { id: e.pointerId, point };
+    cursor();
+  } else if (currentLayers().hidden.has(currentLayers().selected) ||
+    (loading && !animationMode && (!writeAction || !["brush", "eraser"].includes(tool)))) {
+    return;
+  } else if (tool === "fill" || tool === "pick") {
+    finishCamera();
+    if (e.pointerType === "touch") stroke = { id: e.pointerId, tap: point, pending: [] };
+    else activate(point);
+  } else {
+    finishCamera();
+    stroke = { id: e.pointerId, tool, width: toolSize(), pending: [], ids: [], start: world(point), screenStart: point,
+      color: tool === "eraser" ? "#ffffff" : color.value, opacity: Number(opacity.value) / 100 };
+    if (e.pointerType !== "touch") { stroke.pending.push(stroke.start); schedule(); }
+  }
+};
+board.onpointermove = e => {
+  const point = screen(e);
+  if (e.pointerType !== "touch" || touches.has(e.pointerId)) shareCursor(point, e.pointerType === "touch");
+  if (touches.has(e.pointerId)) {
+    touches.set(e.pointerId, point);
+    if (touchNavigation) {
+      if (touches.size >= 2) {
+        const next = touchPair();
+        if (gesture) {
+          const stable = next.distance > 12 && gesture.distance > 12;
+          transformView(gesture.center, next.center, stable ? next.distance / gesture.distance : 1,
+            stable ? next.angle - gesture.angle : 0);
+        }
+        gesture = next;
+      }
+      return;
+    }
+  }
+  if (pan?.id === e.pointerId) {
+    camera.x += point[0] - pan.point[0];
+    camera.y += point[1] - pan.point[1];
+    pan.point = point;
+    moveCamera();
+  } else if (stroke?.id === e.pointerId) {
+    const start = stroke.tap || stroke.screenStart;
+    const moved = Math.hypot(point[0] - start[0], point[1] - start[1]) >= 5;
+    if (stroke.tap) {
+      if (moved) endStroke(false);
+      return;
+    }
+    if (e.pointerType === "touch" && !stroke.last && !stroke.pending.length && !moved) return;
+    if (!stroke.last && !stroke.pending.length) stroke.pending.push(stroke.start);
+    const events = e.getCoalescedEvents?.();
+    for (const sample of events?.length ? events : [e]) stroke.pending.push(world(screen(sample)));
+    schedule();
+  }
+};
+function release(e) {
+  if (stroke?.id === e.pointerId) {
+    const point = world(screen(e));
+    const last = stroke.pending.at(-1) || stroke.last || stroke.start;
+    if (e.type === "pointerup" && !stroke.tap && last.some((value, i) => value !== point[i])) {
+      if (!stroke.last && !stroke.pending.length) stroke.pending.push(stroke.start);
+      stroke.pending.push(point);
+    }
+    endStroke(e.type === "pointerup" || Boolean(stroke.last));
+  }
+  if (pan?.id === e.pointerId) pan = null;
+  if (touches.delete(e.pointerId)) {
+    if (!touches.size) touchCursorHide = setTimeout(() => shareCursor(null), 280);
+    gesture = touches.size >= 2 ? touchPair() : null;
+    if (!touches.size) touchNavigation = false;
+  }
+  cursor();
+}
+addEventListener("pointerup", release);
+addEventListener("pointercancel", release);
+board.addEventListener("wheel", e => {
+  e.preventDefault();
+  const point = screen(e);
+  const units = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? board.clientHeight : 1;
+  const delta = e.deltaY * units;
+  if (e.altKey) transformView(point, point, 1, delta * 0.002);
+  else transformView(point, point, Math.exp(-delta * 0.0015));
+}, { passive: false });
+addEventListener("keydown", e => {
+  if (e.code === "Escape" && !document.querySelector("dialog[open]") && !document.fullscreenElement) focusMode(false);
+  if (e.target.closest?.("textarea, input[type=text], input[type=email], input[type=password], [contenteditable]")) return;
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyZ") {
+    e.preventDefault();
+    if (!e.repeat) undo();
+    return;
+  }
+  if (e.code !== "Space" || e.target.closest?.("button, input")) return;
+  e.preventDefault();
+  space = true;
+  cursor();
+});
+addEventListener("keyup", e => { if (e.code === "Space") { space = false; cursor(); } });
+addEventListener("blur", () => {
+  endStroke(Boolean(stroke?.last));
+  space = false;
+  pan = gesture = null;
+  touches.clear();
+  clearTimeout(touchCursorHide);
+  shareCursor(null);
+  touchNavigation = false;
+  cursor();
+});
+addEventListener("resize", resize);
+resize();
+connect();
+</script>
+</body>
+</html>
+
