@@ -1,7 +1,7 @@
 const root=self.registration.scope
 self.oninstall=()=>self.skipWaiting()
 self.onactivate=e=>e.waitUntil(clients.claim())
-const cdn=new Set(['undertale-web','super-meat-boy-web','the-browsing-of-isaac','browsing-of-isaac-alt-site','blender-real'])
+const cdn=new Set(['webcraft','undertale-web','super-meat-boy-web','the-browsing-of-isaac','browsing-of-isaac-alt-site','blender-real'])
 self.onfetch=e=>{
  const r=e.request
  if(!r.url.startsWith(root)||r.method!=='GET')return
@@ -13,7 +13,7 @@ self.onfetch=e=>{
 async function load(r,remote,id,file){
  let response
  if(remote){
-  const base=id==='the-browsing-of-isaac'?'https://tboi.site/':'https://xreamm1.github.io/'+id+'/'
+  const base=id==='webcraft'?'https://xreamm1.github.io/webcraft-cdn/game/':id==='the-browsing-of-isaac'?'https://tboi.site/':'https://xreamm1.github.io/'+id+'/'
   const u=new URL(file||'index.html',base)
   if(!u.href.startsWith(base))return Response.error()
   const cache=await caches.open('pub-runtime-1')

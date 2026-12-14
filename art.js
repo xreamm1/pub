@@ -7,7 +7,7 @@ for(let i=0;i<16;i++)if(threshold(i%4,i>>2)<.25){t.fillStyle='#484848';t.fillRec
 document.body.style.setProperty('--dots','url('+tile.toDataURL()+')')
 
 export function paint(element,id){
- element.src='./covers/'+id+'.jpg?v=4'
+ element.src='./covers/'+id+(id==='webcraft'?'.png':'.jpg')+'?v=4'
  element.alt=''
  element.loading='lazy'
 }

@@ -1,5 +1,6 @@
 import {paint} from './art.js'
 const projects=[
+ ['webcraft','WebCraft','Minecraft: Java Edition 26.3 в браузере','игра'],
  ['ascii','Baseplate','3D-мир в ASCII','игра'],
  ['chess','Шахматы и шашки','Против компьютера или друга','игра'],
  ['blender-real','Blender Real','3D-моделирование'],
